@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EduLink teacher view</title>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--ink:#1b1f24;--muted:#57606a;--line:#d8dee4;--accent:#2563eb;--ok:#15803d;--bad:#b91c1c;--pill:#eef2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#14181d;--card:#1d232a;--ink:#e6e9ec;--muted:#9aa4af;--line:#2c343c;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--pill:#262d35}}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);padding:18px}
+h1{font-size:20px;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{margin:0 0 8px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left}
+.pill{display:inline-block;background:var(--pill);border-radius:999px;padding:3px 9px;font-size:13px;margin:2px}
+.on{color:var(--ok)} .off{color:var(--bad)}
+.log{font-size:12px;max-height:280px;overflow:auto;font-family:ui-monospace,Consolas,monospace}
+small{color:var(--muted)}
+</style></head>
+<body>
+<h1>EduLink teacher view <small id="clock"></small></h1>
+<div class="grid">
+  <div class="card"><h2>Now</h2><div id="now"></div></div>
+  <div class="card"><h2>Students</h2><div id="students"></div></div>
+  <div class="card"><h2>Today's question plan</h2><div id="plan"></div></div>
+  <div class="card"><h2>Device messages</h2><div class="log" id="log"></div></div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function tick() {
+  let d; try { d = await (await fetch('/api/status')).json(); } catch (e) { document.getElementById('now').textContent = 'hub not reachable'; return; }
+  document.getElementById('clock').textContent = (d.today ? d.today + ' · ' : '') + (d.week || '');
+  const online = new Set(d.online || []), cam = new Set(d.camera_present || []);
+  document.getElementById('now').innerHTML =
+    (d.pending ? `<p><b>Asking ${esc(d.pending.student)}</b> (group ${esc(d.pending.tier)}, ${esc(d.pending.difficulty)}): ${esc(d.pending.question)}</p>` : '<p>No open question.</p>') +
+    `<p>Lesson: ${esc(d.lesson || '-')}</p><p>Devices online: ${online.size} · Seen by camera: ${cam.size}</p>` +
+    (d.error ? `<p class="off">${esc(d.error)}</p>` : '');
+  const tiers = d.tiers || {};
+  const names = Object.keys(d.students_info || tiers).sort();
+  document.getElementById('students').innerHTML = '<table><tr><th>Student</th><th>Group</th><th>Device</th><th>Camera</th><th>Week</th></tr>' +
+    names.map(n => { const t = tiers[n] || {}, s = (d.students_info || {})[n] || {};
+      return `<tr><td>${esc(n)}</td><td>${esc(t.tier ?? '-')}${t.confident === 0 ? '*' : ''}</td>` +
+        `<td class="${online.has(n) ? 'on' : 'off'}">${online.has(n) ? 'online' : 'offline'}</td>` +
+        `<td class="${cam.has(n) ? 'on' : 'off'}">${cam.has(n) ? esc(s.activity || 'seen') : '-'}</td>` +
+        `<td>${esc(s.answered ?? 0)}/${esc(s.planned ?? 0)}</td></tr>`; }).join('') +
+    '</table><small>* not enough data yet, provisional group 2</small>';
+  document.getElementById('plan').innerHTML = (d.plan || []).length ?
+    '<table><tr><th>Day</th><th>Student</th><th>Status</th><th>Tries</th></tr>' +
+    d.plan.map(r => `<tr><td>${esc(r.day)}</td><td>${esc(r.student)}</td><td>${esc(r.status)}</td><td>${esc(r.attempts)}</td></tr>`).join('') + '</table>'
+    : '<p>No plan yet.</p>';
+  document.getElementById('log').innerHTML = (d.log || []).slice().reverse().map(l =>
+    `<div>${esc(l.t)} ${l.dir === 'in' ? '←' : '→'} ${esc(l.student)} <b>${esc(l.type)}</b> ${esc(l.text)}</div>`).join('');
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body></html>

@@ -1,0 +1,5 @@
+# Desktop/control-center dependencies only; camera/AI packages stay in requirements.txt.
+starlette
+uvicorn
+python-dotenv
+pywebview>=6.2,<7

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14181d">
+<title>EduLink device</title>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--ink:#1b1f24;--muted:#57606a;--line:#d8dee4;--accent:#2563eb;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#eef2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#14181d;--card:#1d232a;--ink:#e6e9ec;--muted:#9aa4af;--line:#2c343c;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--pill:#262d35}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.4}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0}
+header b{font-size:18px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:middle}
+.dot.on{background:var(--ok)}
+main{padding:16px;max-width:560px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{margin:0 0 8px;font-size:15px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.q{font-size:21px;font-weight:600;margin:6px 0 12px}
+input,textarea,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:12px;width:100%;background:var(--bg);color:var(--ink)}
+textarea{min-height:76px;resize:vertical}
+button{background:var(--accent);color:#fff;border:none;font-weight:600;cursor:pointer}
+button.ghost{background:var(--pill);color:var(--ink)}
+button:disabled{opacity:.5}
+.row{display:flex;gap:10px;margin-top:10px}
+.row>*{flex:1}
+.bar{height:6px;background:var(--pill);border-radius:3px;overflow:hidden;margin:4px 0 10px}
+.bar>i{display:block;height:100%;background:var(--accent);width:100%;transition:width 1s linear}
+.hidden{display:none}
+.pill{display:inline-block;background:var(--pill);border-radius:999px;padding:4px 10px;font-size:13px;margin:2px 4px 2px 0}
+.fb{padding:12px;border-radius:10px;margin-top:10px;font-size:16px}
+.fb.correct{background:rgba(21,128,61,.12);border:1px solid var(--ok)}
+.fb.partial{background:rgba(180,83,9,.12);border:1px solid var(--warn)}
+.fb.incorrect{background:rgba(185,28,28,.12);border:1px solid var(--bad)}
+#alert{position:fixed;left:12px;right:12px;bottom:14px;background:var(--warn);color:#000;padding:14px;border-radius:12px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.log{font-size:14px;max-height:260px;overflow:auto}
+.log div{padding:6px 0;border-bottom:1px solid var(--line)}
+.log .me{color:var(--muted)}
+.log .robot b{color:var(--accent)}
+small{color:var(--muted)}
+.rec{background:var(--bad)}
+label.tog{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);margin-top:8px}
+label.tog input{width:auto}
+</style>
+</head>
+<body>
+<header><b>EduLink</b><span><span id="dot" class="dot"></span><span id="who">not connected</span></span></header>
+<main>
+
+<section id="login" class="card">
+  <h2>Your device</h2>
+  <p>Type your name exactly as the teacher enrolled you. This phone becomes your EduLink device.</p>
+  <input id="name" placeholder="Your name" autocomplete="name" autocapitalize="words">
+  <div class="row"><button id="connect">Connect</button></div>
+  <small id="loginmsg"></small>
+</section>
+
+<section id="home" class="card hidden">
+  <h2>This week</h2>
+  <div id="stats"><span class="pill">waiting for robot…</span></div>
+  <label class="tog"><input type="checkbox" id="tts" checked> Read questions aloud on this device</label>
+</section>
+
+<section id="question" class="card hidden">
+  <h2>Question from EduLink</h2>
+  <div class="q" id="qtext"></div>
+  <div class="bar"><i id="qbar"></i></div>
+  <small id="qinfo"></small>
+  <textarea id="answer" placeholder="Type your answer…"></textarea>
+  <div class="row">
+    <button id="mic" class="ghost">🎤 Hold to speak</button>
+    <button id="send">Send answer</button>
+  </div>
+  <div id="feedback" class="hidden"></div>
+</section>
+
+<section id="chat" class="card hidden">
+  <h2>Ask EduLink</h2>
+  <div class="log" id="log"></div>
+  <div class="row">
+    <input id="chattext" placeholder="Ask a question about the lesson…">
+    <button id="chatsend" style="flex:0 0 90px">Ask</button>
+  </div>
+</section>
+
+</main>
+<div id="alert" class="hidden"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const state = { ws: null, student: null, qid: null, deadline: null, timer: null, tries: 0, rec: null, chunks: [] };
+  const deviceId = localStorage.deviceId || (localStorage.deviceId = 'phone-' + Math.random().toString(36).slice(2, 8));
+  $('name').value = localStorage.student || '';
+
+  function wsUrl() { return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'; }
+  function sendJson(o) { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify(o)); }
+  function show(id, on) { $(id).classList.toggle('hidden', !on); }
+  function speak(t) {
+    if (!$('tts').checked || !('speechSynthesis' in window)) return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.rate = 0.95; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function buzz(pattern) { try { navigator.vibrate && navigator.vibrate(pattern); } catch (e) {} }
+  function beep(freq, ms) {
+    try {
+      const ctx = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq; o.connect(g); g.connect(ctx.destination); g.gain.value = 0.15;
+      o.start(); setTimeout(() => o.stop(), ms);
+    } catch (e) {}
+  }
+  function logLine(cls, html) {
+    const d = document.createElement('div'); d.className = cls; d.innerHTML = html;
+    $('log').appendChild(d); $('log').scrollTop = 1e9;
+  }
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function connect() {
+    const name = $('name').value.trim();
+    if (!name) { $('loginmsg').textContent = 'Please type your name.'; return; }
+    localStorage.student = name;
+    $('loginmsg').textContent = 'Connecting…';
+    try { state.ws = new WebSocket(wsUrl()); } catch (e) { $('loginmsg').textContent = 'Cannot open connection.'; return; }
+    state.ws.onopen = () => { state.tries = 0; sendJson({ type: 'hello', student: name, device: deviceId }); };
+    state.ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } handle(m); };
+    state.ws.onclose = () => {
+      $('dot').classList.remove('on'); $('who').textContent = 'reconnecting…';
+      if (state.student) setTimeout(connect, Math.min(15000, 1000 * 2 ** state.tries++));
+    };
+    state.ws.onerror = () => { $('loginmsg').textContent = 'Connection failed. Same Wi-Fi as the robot?'; };
+  }
+  setInterval(() => sendJson({ type: 'heartbeat' }), 15000);
+
+  function closeQuestion(cls, text) {
+    clearInterval(state.timer); $('qbar').style.width = '0%';
+    const f = $('feedback'); f.className = 'fb ' + cls; f.textContent = text; show('feedback', true);
+    $('send').disabled = true; state.qid = null;
+  }
+
+  function handle(m) {
+    switch (m.type) {
+      case 'welcome':
+        state.student = m.student; $('dot').classList.add('on'); $('who').textContent = m.student;
+        show('login', false); show('home', true); show('chat', true);
+        break;
+      case 'status':
+        $('stats').innerHTML =
+          '<span class="pill">Group ' + esc(m.tier) + (m.confident === false ? ' (provisional)' : '') + '</span>' +
+          '<span class="pill">Answered ' + esc(m.answered) + ' of ' + esc(m.planned) + ' this week</span>' +
+          (m.next_day ? '<span class="pill">Next question: ' + esc(m.next_day) + '</span>' : '') +
+          (m.lesson ? '<br><small>Lesson: ' + esc(m.lesson) + '</small>' : '');
+        break;
+      case 'question': {
+        const total = 1000 * (m.timeout_s || 45);
+        state.qid = m.qid; state.deadline = Date.now() + total;
+        $('qtext').textContent = m.text; $('answer').value = '';
+        $('qinfo').textContent = (m.difficulty ? m.difficulty + ' question · ' : '') + (m.timeout_s || 45) + ' seconds';
+        show('feedback', false); show('question', true); $('send').disabled = false;
+        window.scrollTo({ top: $('question').offsetTop - 70, behavior: 'smooth' });
+        buzz([200, 100, 200]); beep(880, 180); speak(m.text);
+        clearInterval(state.timer);
+        state.timer = setInterval(() => {
+          const left = Math.max(0, state.deadline - Date.now());
+          $('qbar').style.width = (100 * left / total) + '%';
+          if (left <= 0) clearInterval(state.timer);
+        }, 500);
+        break;
+      }
+      case 'feedback':
+        closeQuestion(m.verdict || '', m.text);
+        beep(m.verdict === 'correct' ? 1200 : 500, 150); speak(m.text);
+        break;
+      case 'timeout':
+        closeQuestion('incorrect', 'Time is up for this question.');
+        break;
+      case 'alert':
+        $('alert').textContent = m.text; show('alert', true); buzz([300, 100, 300, 100, 300]); beep(440, 300);
+        clearTimeout(handle.alertT); handle.alertT = setTimeout(() => show('alert', false), 9000);
+        break;
+      case 'say':
+        logLine('robot', '<b>EduLink:</b> ' + esc(m.text)); speak(m.text); break;
+      case 'error':
+        $('loginmsg').textContent = m.text; logLine('robot', '<b>EduLink:</b> ' + esc(m.text)); break;
+    }
+  }
+
+  function sendAnswer() {
+    const t = $('answer').value.trim();
+    if (!t || state.qid == null) return;
+    sendJson({ type: 'answer', qid: state.qid, text: t });
+    $('send').disabled = true; $('qinfo').textContent = 'Answer sent, waiting for EduLink…';
+  }
+  $('connect').onclick = connect;
+  $('name').addEventListener('keydown', e => { if (e.key === 'Enter') connect(); });
+  $('send').onclick = sendAnswer;
+  $('chatsend').onclick = () => {
+    const t = $('chattext').value.trim(); if (!t) return;
+    sendJson({ type: 'chat', text: t }); logLine('me', 'You: ' + esc(t)); $('chattext').value = '';
+  };
+  $('chattext').addEventListener('keydown', e => { if (e.key === 'Enter') $('chatsend').onclick(); });
+
+  // ---- hold-to-speak: record, upload, the hub transcribes it and treats it as the answer
+  async function startRec() {
+    if (state.qid == null || state.rec) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      $('qinfo').textContent = 'Microphone needs https (see README). Please type your answer.'; return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+      state.rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); state.chunks = [];
+      state.rec.ondataavailable = e => e.data.size && state.chunks.push(e.data);
+      state.rec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(state.chunks, { type: state.rec.mimeType || 'audio/webm' }); state.rec = null;
+        $('mic').classList.remove('rec'); $('mic').textContent = '🎤 Hold to speak';
+        if (blob.size < 1000) return;
+        $('qinfo').textContent = 'Sending your voice…';
+        try {
+          const url = '/api/answer_audio?student=' + encodeURIComponent(state.student) + '&qid=' + state.qid;
+          const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+          const j = await r.json();
+          if (j.text) { $('answer').value = j.text; $('send').disabled = true; $('qinfo').textContent = 'Heard: "' + j.text + '" - waiting for EduLink…'; }
+          else $('qinfo').textContent = 'Nothing heard. Try again or type your answer.';
+        } catch (e) { $('qinfo').textContent = 'Upload failed. Please type your answer.'; }
+      };
+      state.rec.start(); $('mic').classList.add('rec'); $('mic').textContent = '● Recording… release to send';
+    } catch (e) { $('qinfo').textContent = 'Microphone blocked: ' + e.name + '. Please type your answer.'; }
+  }
+  function stopRec() { if (state.rec && state.rec.state === 'recording') state.rec.stop(); }
+  const mic = $('mic');
+  mic.addEventListener('pointerdown', e => { e.preventDefault(); startRec(); });
+  mic.addEventListener('pointerup', stopRec); mic.addEventListener('pointercancel', stopRec); mic.addEventListener('pointerleave', stopRec);
+  mic.addEventListener('contextmenu', e => e.preventDefault());
+
+  if (localStorage.student) connect();
+})();
+</script>
+</body>
+</html>

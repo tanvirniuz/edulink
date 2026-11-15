@@ -1,0 +1,17 @@
+opencv-python
+numpy
+scipy
+mediapipe
+ultralytics
+groq
+openai
+python-dotenv
+sounddevice
+keyboard
+# EduLink device hub (phone page / ESP32 / sim device)
+starlette
+uvicorn
+websockets
+cryptography   # only for --https (phone microphone over Wi-Fi)
+# optional offline speech-to-text fallback:
+# faster-whisper
