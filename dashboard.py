@@ -23,7 +23,7 @@ def main():
     (root/'data').mkdir(exist_ok=True)
     logging.basicConfig(filename=root/'data'/'web.log',level=logging.INFO,
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-    server=uvicorn.Server(uvicorn.Config(create_app(args.db,runtime_enabled=True),
+    server=uvicorn.Server(uvicorn.Config(create_app(args.db,runtime_enabled=True,require_devices=True),
         host='127.0.0.1',port=args.port,log_config=None))
     if args.open_browser:
         def open_when_ready():

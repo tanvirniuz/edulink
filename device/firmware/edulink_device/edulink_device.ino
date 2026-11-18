@@ -4,6 +4,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include "device_config.h"
+#include <esp_arduino_version.h>
 // ============================
 #define SIMULATE_BRAIN false                
 #define GRADING_TIMEOUT_S 120                 
@@ -11,6 +12,51 @@
 #define BLINK_MS 300                         
 #define ATTEND_SECONDS 20
 #define QUESTION_SECONDS 45
+
+// Optional passive module powered at 3.3V, directly controlled active LOW.
+// See device/BUZZER.md. Never wire a 5V-powered I/O directly to GPIO.
+#ifndef EDULINK_BUZZER_ENABLED
+#define EDULINK_BUZZER_ENABLED 0
+#endif
+#define BUZZER_PIN 15
+bool buzzerPulse = false;
+bool buzzerReady = false;
+unsigned long buzzerStarted = 0;
+#ifndef EDULINK_BUZZER_EXTERNAL_NPN
+#define EDULINK_BUZZER_EXTERNAL_NPN 0
+#endif
+
+void writeBuzzerDuty(uint32_t duty) {
+#if EDULINK_BUZZER_ENABLED
+  if (!buzzerReady) return;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(BUZZER_PIN, duty);
+#else
+  ledcWrite(0, duty);
+#endif
+#endif
+}
+
+void stopWarningBuzzer() {
+#if EDULINK_BUZZER_ENABLED
+  writeBuzzerDuty(EDULINK_BUZZER_EXTERNAL_NPN ? 0 : 255);
+#endif
+  buzzerPulse = false;
+}
+
+void updateWarningBuzzer(bool on) {
+#if EDULINK_BUZZER_ENABLED
+  if (on && !buzzerPulse) {
+    writeBuzzerDuty(128); // 2kHz, 50% PWM for the passive buzzer.
+    buzzerStarted = millis();
+    buzzerPulse = true;
+  } else if (on && buzzerPulse && millis() - buzzerStarted >= 120) {
+    writeBuzzerDuty(EDULINK_BUZZER_EXTERNAL_NPN ? 0 : 255);
+  } else if (!on && buzzerPulse) {
+    stopWarningBuzzer();
+  }
+#endif
+}
 
 // ---------------- pins
 #define BTN1_PIN 18
@@ -239,6 +285,7 @@ void updateOutputs(unsigned long now) {
     digitalWrite(ledPins[i], (manualLed[i] >= 0 ? manualLed[i] : statusLed[i]) ? HIGH : LOW);
   bool vib = (warnActive && blinkOn) || pulseState(now);   // red + vibration together
   setVib(vib);
+  updateWarningBuzzer(warnActive && blinkOn && !micOn && !grading);
 }
 
 // ---------------- OLED
@@ -417,6 +464,18 @@ void selfTest() {
 
 void setup() {
   Serial.begin(115200);
+#if EDULINK_BUZZER_ENABLED
+  digitalWrite(BUZZER_PIN, EDULINK_BUZZER_EXTERNAL_NPN ? LOW : HIGH);
+  pinMode(BUZZER_PIN, OUTPUT);
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  buzzerReady = ledcAttach(BUZZER_PIN, 2000, 8);
+#else
+  buzzerReady = ledcSetup(0, 2000, 8) > 0;
+  if (buzzerReady) ledcAttachPin(BUZZER_PIN, 0);
+#endif
+  stopWarningBuzzer();
+  if (!buzzerReady) Serial.println("Buzzer PWM setup failed");
+#endif
   pinMode(BTN1_PIN, INPUT_PULLUP);
   pinMode(BTN2_PIN, INPUT_PULLUP);
   pinMode(BTN3_PIN, INPUT_PULLUP);

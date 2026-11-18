@@ -1,5 +1,25 @@
 # Current EduLink web setup
 
+## Question topics in the standalone robot
+
+The updated `main.py` reads the active app lesson (course, topic and current
+section) from `data/edulink.db` for questions. The old `data/lesson.txt` is no
+longer used automatically. Without an active app lesson or an explicitly selected
+standalone topic, automatic quiz questions are skipped. Device warnings remain.
+
+For a standalone device test, choose your topic explicitly:
+
+```powershell
+py main.py --demo --no-camera --topic "Physics: electric circuits"
+```
+
+Use `--context-db path/to/app.db` if the app uses another database. For intentional
+legacy-file operation, use `--lesson-file data/lesson.txt`. Active app lessons
+take priority and are read again for each new question. A pending question keeps
+its original topic for grading. Restart an already running robot process to load
+this change. Do not start a second hub or camera owner alongside the web app;
+the app's own device connection already uses its current lesson controller.
+
 Use **Start EduLink Web.cmd** in the project folder, or:
 
 ```powershell

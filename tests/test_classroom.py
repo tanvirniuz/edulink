@@ -120,7 +120,7 @@ class ClassroomTest(unittest.TestCase):
         self.begin()
         for _ in range(3):self.engine._ask();self.answer()
         self.assertEqual(self.students.detail(student['student_id'])['category'],'GREEN')
-        self.assertIn('no visual evidence',self.students.detail(student['student_id'])['category_history'][0]['reason'])
+        self.assertIn('camera attention not used',self.students.detail(student['student_id'])['category_history'][0]['reason'])
 
     def test_teacher_review_closes_pending_answer_without_ai_overwrite(self):
         self.present('Ana');self.begin();self.engine._ask()

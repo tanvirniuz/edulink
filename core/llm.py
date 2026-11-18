@@ -26,6 +26,7 @@ Check each provider's current model list before your demo.
 
 import os
 import time
+import logging
 
 from openai import OpenAI
 
@@ -52,6 +53,7 @@ class LLMClient:
         self.verbose = verbose
         self.timeout = timeout
         self.cooldown_until = {}      # (provider, model) -> time
+        self.last_failure = {}
         self.providers = []           # (name, client, [models])
 
         if os.getenv("OPENAI_API_KEY"):
@@ -93,6 +95,7 @@ class LLMClient:
                 "(and optionally GEMINI_API_KEY / OLLAMA_MODEL) in your .env file.")
 
     def _log(self, msg):
+        logging.getLogger(__name__).info('%s', msg)
         if self.verbose:
             print("[LLM]", msg)
 
@@ -103,6 +106,9 @@ class LLMClient:
             for model in models:
                 key = (name, model)
                 if time.time() < self.cooldown_until.get(key, 0):
+                    wait = max(1, int(self.cooldown_until[key] - time.time()) + 1)
+                    errors.append(f"{name}/{model}: retry in {wait}s; "
+                                  + self.last_failure.get(key, 'temporary provider cooldown'))
                     continue
                 kwargs = dict(model=model, messages=messages, temperature=temperature)
                 if name == "openai":
@@ -111,33 +117,54 @@ class LLMClient:
                         kwargs["reasoning_effort"] = "none"
                 else:
                     kwargs["max_tokens"] = max_tokens
+                    if name == 'groq' and model.startswith('openai/gpt-oss-'):
+                        kwargs['reasoning_effort'] = 'low'
                 if tools:
                     kwargs["tools"] = tools
                     kwargs["tool_choice"] = "auto"
                 if json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
                 try:
-                    resp = client.chat.completions.create(**kwargs)
+                    try:
+                        resp = client.chat.completions.create(**kwargs)
+                    except _STATUS as exc:
+                        body = getattr(exc, 'body', {})
+                        detail = body.get('error', body) if isinstance(body, dict) else {}
+                        # Groq JSON object mode can reject generated JSON. Retry
+                        # once without relaxing validation or exposing raw output.
+                        if (name == 'groq' and json_mode and getattr(exc, 'status_code', None) == 400
+                                and isinstance(detail, dict) and detail.get('code') == 'json_validate_failed'):
+                            resp = client.chat.completions.create(**kwargs)
+                        else:
+                            raise
                     return resp.choices[0].message, f"{name}/{model}"
                 except _RATE as e:
                     # Daily limits last long, per-minute limits are short. Be conservative.
                     self.cooldown_until[key] = time.time() + 60
                     errors.append(f"{name}/{model}: rate limited")
+                    self.last_failure[key] = 'rate limited; check provider usage/quota'
                     self._log(f"{name}/{model} rate limited, trying next")
                 except _CONN as e:
                     self.cooldown_until[key] = time.time() + 20
                     errors.append(f"{name}/{model}: connection problem")
+                    self.last_failure[key] = 'connection problem; check internet/provider availability'
                     self._log(f"{name}/{model} connection problem, trying next")
                     break                      # whole provider is probably unreachable
                 except _STATUS as e:
                     code = getattr(e, "status_code", "?")
                     # 400/403/404 usually means model removed or feature unsupported
-                    self.cooldown_until[key] = time.time() + (600 if code in (400, 403, 404) else 30)
-                    errors.append(f"{name}/{model}: HTTP {code}")
+                    self.cooldown_until[key] = time.time() + (600 if code in (403, 404) else 30)
+                    guidance = {400: 'request or generated JSON rejected; retry preparation',
+                                401: 'credential rejected; update the local provider key',
+                                403: 'access denied; check provider account/model permissions',
+                                404: 'model unavailable; check configured model name'}.get(code, 'provider request failed')
+                    self.last_failure[key] = f'HTTP {code}: {guidance}'
+                    errors.append(f"{name}/{model}: " + self.last_failure[key])
                     self._log(f"{name}/{model} HTTP {code}, trying next")
                 except Exception as e:
                     self.cooldown_until[key] = time.time() + 30
                     errors.append(f"{name}/{model}: {type(e).__name__}")
+                    self.last_failure[key] = type(e).__name__
                     self._log(f"{name}/{model} {type(e).__name__}, trying next")
         raise LLMUnavailable("All providers failed: " + "; ".join(errors[-6:]))
 

@@ -61,3 +61,5 @@ learning_records.csv
 /short
 /.prepare-repository.cjs
 *.crdownload
+camera-runtime.json
+device-connections.json

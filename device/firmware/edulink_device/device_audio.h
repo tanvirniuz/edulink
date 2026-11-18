@@ -46,6 +46,7 @@ void wavHeader(File &f, uint32_t bytes) {
 }
 
 bool startDeviceMic() {
+  stopWarningBuzzer();
   if (!audioReady || !serverOk || WiFi.status() != WL_CONNECTED) {
     show("NOT READY", "Check WiFi/server and LittleFS in Serial Monitor."); return false;
   }
@@ -116,6 +117,7 @@ bool uploadDeviceMic() {
 
 void playDeviceAudio(const String &token) {
   if (micOn) return; // Do not interrupt a student's recording.
+  stopWarningBuzzer();
   HTTPClient http; http.setConnectTimeout(2000); http.setTimeout(5000);
   if (!http.begin(String(SERVER) + "/dev/speech?id=" + DEVICE_ID + "&token=" + token)) return;
   int code = http.GET();

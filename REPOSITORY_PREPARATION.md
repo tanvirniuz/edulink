@@ -1,5 +1,11 @@
 # Repository preparation record — 15 November 2026
 
+This is a historical preparation record. The repository has since been uploaded
+to https://github.com/tanvirniuz/edulink and verified Private, with commit b11d64e.
+See PROJECT_STATUS.md for subsequent software/model checks and repaired issues;
+the missing dependencies and empty model observations below describe the earlier
+inspection, not the current main Python installation.
+
 ## Local state and scope
 
 Started from an initialized Git repository with no commits, no remotes and all

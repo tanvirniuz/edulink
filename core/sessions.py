@@ -41,7 +41,9 @@ class Sessions:
                       (sid, subject, topic, subtopics, objectives, duration, difficulty, material, timestamp()))
         return self.get(sid)
 
-    def transition(self, sid, action):
+    def transition(self, sid, action, placeholder_outline=True):
+        # With the AI teaching runtime the real outline is written only after a
+        # successful preparation; a placeholder would look like a ready lesson.
         if action not in self.TRANSITIONS:
             raise ValueError("Unknown class action")
         allowed, target = self.TRANSITIONS[action]
@@ -51,9 +53,11 @@ class Sessions:
                 if row["status"] not in allowed:
                     raise ValueError(f"Cannot {action} a {row['status']} class")
                 outline = row["outline"]
-                if action == "prepare":
+                if action == "prepare" and placeholder_outline:
                     concepts = row["subtopics"] or row["topic"]
                     outline = f"Welcome and objectives\nExplore: {concepts}\nUnderstanding check\nRecap and next steps"
+                elif action == "prepare":
+                    outline = ""
                 self.store.conn.execute(
                     "UPDATE class_sessions SET status=?,outline=?,"
                     "started_at=CASE WHEN ?='active' THEN COALESCE(started_at,?) ELSE started_at END,"
