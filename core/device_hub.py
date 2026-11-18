@@ -20,7 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 from core.esp_link import ascii_text, local_ip
 
-ONLINE_SECONDS = 6.0
+# Current firmware blocks polling during <=10s capture and <=15s upload.
+ONLINE_SECONDS = 30.0
 
 
 def parse_devices(spec):
@@ -66,7 +67,8 @@ class DeviceHub:
     # ---- looking things up
     def connected(self, dev):
         d = self.devices.get(dev)
-        return bool(d) and time.time() - d["last"] < ONLINE_SECONDS
+        now=time.time()
+        return bool(d) and d['last']>0 and (now-d["last"] < ONLINE_SECONDS or now<d.get('busy_until',0))
 
     def connected_ids(self):
         return [dev for dev in self.devices if self.connected(dev)]
@@ -76,8 +78,10 @@ class DeviceHub:
 
     def dev_for(self, name):
         """The connected device that belongs to this student, or None."""
+        wanted = str(name or "").strip().casefold()
         for dev, d in self.devices.items():
-            if d["name"] == name and self.connected(dev):
+            # Labels in .env and enrolled names often differ only in capitals.
+            if str(d["name"]).strip().casefold() == wanted and self.connected(dev):
                 return dev
         return None
 
@@ -155,6 +159,7 @@ class DeviceHub:
                 if not 1000 <= size <= 1024 * 1024:
                     return self._send("Invalid recording size", code=413)
                 self.connection.settimeout(15)
+                hub.devices[dev]['last']=time.time()
                 body = self.rfile.read(size)
                 try:
                     with wave.open(io.BytesIO(body), "rb") as a:
@@ -180,6 +185,11 @@ class DeviceHub:
                         item = hub.audio.get(q.get("token", ""))
                     if not item or item[0] != q.get("id") or time.time() - item[2] > 180:
                         return self._send("Audio expired", code=404)
+                    with hub.lock:
+                        device=hub.devices.get(item[0])
+                        if device:
+                            device['last']=time.time()
+                            device['busy_until']=time.time()+min(180,len(item[1])/32000+10)
                     return self._send(item[1], "application/octet-stream")
                 if u.path == "/dev/poll":
                     dev = q.get("id", "")
@@ -191,6 +201,7 @@ class DeviceHub:
                         return self._send("Unknown device", code=404)
                     was_online = hub.connected(dev)
                     d["last"] = time.time()
+                    d['server_ip']=self.connection.getsockname()[0]
                     if not was_online:
                         print(f"[devices] {dev} ({d['name']}) connected")
                     with hub.lock:

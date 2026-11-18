@@ -24,6 +24,10 @@ def main():
     ap.add_argument("--demo", action="store_true",
                     help="compressed school week: one 'day' = 5 minutes, for testing with 3-4 people")
     ap.add_argument("--no-camera", action="store_true", help="test device audio without a camera")
+    ap.add_argument('--topic', help='Standalone lesson topic; an active app lesson takes priority')
+    ap.add_argument('--context-db', default='data/edulink.db',
+                    help='App database to read the current lesson from (read-only)')
+    ap.add_argument('--lesson-file', help='Explicitly use a legacy topic file when no app lesson is active')
     args = ap.parse_args()
 
     print("=" * 60)
@@ -42,9 +46,8 @@ def main():
         sys.exit(1)
 
     os.makedirs("data", exist_ok=True)
-    if not os.path.exists("data/lesson.txt"):
-        print("Tip: write today's lesson topic in data/lesson.txt "
-              "(for example: Photosynthesis, grade 7). Using a general topic for now.")
+    print('Question topic: active app lesson, then --topic or an explicit --lesson-file.')
+    print('Without a selected lesson, automatic quiz questions are skipped.')
 
     settings = make_settings(args.demo)
     if args.demo:
@@ -81,7 +84,10 @@ def main():
             print(f"Teacher panel (attendance): {url}/teacher")
         else:
             print("No student devices configured. Add EDULINK_DEVICES=dev1=YourStudentName to .env.")
-        voice = VoiceAgent(store=store, scheduler=scheduler, clock=clock, settings=settings, hub=hub)
+        voice = VoiceAgent(store=store, scheduler=scheduler, clock=clock, settings=settings, hub=hub,
+                           topic=args.topic, context_db=args.context_db,
+                           lesson_file=args.lesson_file or 'data/lesson.txt',
+                           use_lesson_file=bool(args.lesson_file))
     except LLMUnavailable as e:
         print("\n", e)
         sys.exit(1)

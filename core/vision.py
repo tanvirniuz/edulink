@@ -207,7 +207,7 @@ class Track:
 
 # ----------------------------------------------------------------- engine
 class VisionEngine:
-    def __init__(self, data_file="data/classroom_state.json", allowed_names=None):
+    def __init__(self, data_file="data/classroom_state.json", allowed_names=None, faces_dir="faces"):
         self.data_file = data_file
         self.running = True
         self.latest = {}
@@ -229,7 +229,7 @@ class VisionEngine:
         self.detector = cv2.FaceDetectorYN.create(
             "models/yunet.onnx", "", (640, 480), 0.6, 0.3, 5000)
         self.recognizer = cv2.FaceRecognizerSF.create("models/face_recognizer.onnx", "")
-        self.database = self._load_face_database("faces", allowed_names)
+        self.database = self._load_face_database(faces_dir, allowed_names)
 
         # 3. Objects (YOLO). The nano model is much faster on CPU.
         self.obj_mode = "coco"
@@ -576,45 +576,25 @@ class VisionEngine:
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(snapshot, fh, indent=2)
-            os.replace(tmp, self.data_file)      # atomic: readers never see half a file
+            # atomic: readers never see half a file. On Windows the replace is
+            # refused (WinError 5/32) while the classroom app is reading the file,
+            # so retry briefly instead of dropping the observation.
+            for attempt in range(10):
+                try:
+                    os.replace(tmp, self.data_file)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.01)
         except OSError as e:
             print("State write failed:", e)
 
     # ------------------------------------------------------ camera source
     @staticmethod
     def _open_camera():
-        """EDULINK_CAMERA in .env picks the camera:
-             0, 1, 2 ...            a camera index (laptop webcam, or a phone app that installs a PC webcam driver)
-             http://IP:PORT/video   a phone IP-camera app (MJPEG over Wi-Fi)
-             rtsp://IP:PORT/...     a phone IP-camera app (RTSP over Wi-Fi)
-        Returns (cap, is_network_stream, description)."""
-        src = os.getenv("EDULINK_CAMERA", "0").strip()
-        if src.isdigit():
-            idx = int(src)
-            # Windows has two camera systems; virtual cameras (DroidCam, OBS, ...) sometimes only
-            # show up in one of them, so try each until a real picture arrives.
-            backends = [("DirectShow", cv2.CAP_DSHOW), ("MediaFoundation", cv2.CAP_MSMF),
-                        ("default", cv2.CAP_ANY)] if os.name == "nt" else [("default", cv2.CAP_ANY)]
-            for bname, be in backends:
-                cap = cv2.VideoCapture(idx, be)
-                if cap.isOpened():
-                    ok = False
-                    for _ in range(10):
-                        ok, _frame = cap.read()
-                        if ok and _frame is not None and _frame.size > 0:
-                            break
-                    if ok:
-                        return cap, False, f"camera index {idx} ({bname})"
-                cap.release()
-            return cv2.VideoCapture(idx), False, f"camera index {idx} (no picture from any backend)"
-        if "://" in src:
-            cap = cv2.VideoCapture(src)
-            try:
-                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            except Exception:
-                pass
-            return cap, True, "network stream " + src.split("@")[-1]
-        return cv2.VideoCapture(0), False, "camera index 0 (EDULINK_CAMERA value not understood)"
+        from core.camera_source import open_camera
+        return open_camera()
 
     # ------------------------------------------------------ main loop
     def run(self, close_models=True):
@@ -662,9 +642,11 @@ class VisionEngine:
             hud = None
             for tr, f in pairs:
                 info, color = self._analyze(tr, f, now)
-                label = tr.name or f"Student{tr.id}"
+                label = tr.name or f"Student{tr.id}"   # state key: legacy code expects "Student<n>"
                 key = label if label not in snapshot else f"{label}_{tr.id}"
                 info["timestamp"] = now
+                info["identified"] = bool(tr.name)
+                label = tr.name or "Unidentified"       # what the camera window shows
                 snapshot[key] = info
                 if f.get("valid", True):
                     self._latest_pose[tr.id] = (f["yaw"], f["pitch"])
@@ -690,7 +672,8 @@ class VisionEngine:
                 key, info, color = hud
                 d = info["debug"]
                 lines = [
-                    (f"Student: {key}", (0, 255, 0)),
+                    (f"Student: {key if info.get('identified') else 'Unidentified'}",
+                     (0, 255, 0) if info.get('identified') else (0, 165, 255)),
                     (f"Activity: {info['activity']}", color),
                     (f"Expression: {info['expression']}", (255, 255, 0)),
                     (f"Desk: {', '.join(info['items']) or 'None'}", (0, 215, 255)),

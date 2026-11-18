@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS category_history (
  id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT NOT NULL REFERENCES student_profiles(student_id),
  category TEXT NOT NULL, reason TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL
 );
+"""), (3, """
+ALTER TABLE student_profiles ADD COLUMN student_code TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS student_code_unique
+    ON student_profiles(student_code) WHERE student_code IS NOT NULL;
 """)]
 
 

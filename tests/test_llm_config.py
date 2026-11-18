@@ -68,7 +68,42 @@ class LLMConfigTest(unittest.TestCase):
         self.assertEqual(provider, "groq/openai/gpt-oss-20b")
         call = openai.return_value.chat.completions.create.call_args
         self.assertEqual(call.kwargs["max_tokens"], 400)
-        self.assertNotIn("reasoning_effort", call.kwargs)
+        self.assertEqual(call.kwargs['reasoning_effort'], 'low')
+
+    def test_cooldown_keeps_original_failure_and_retry_time(self):
+        import httpx
+        import openai as sdk
+        request = httpx.Request('POST','https://api.groq.com/openai/v1/chat/completions')
+        response = httpx.Response(400,request=request)
+        failure = sdk.BadRequestError('sensitive provider text must not be shown',response=response,
+                                      body={'code':'invalid_request_error'})
+        with patch.dict(os.environ,{'GROQ_API_KEY':'test-key','GROQ_MODELS':'openai/gpt-oss-20b'},clear=True), patch('core.llm.OpenAI') as factory:
+            factory.return_value.chat.completions.create.side_effect=failure
+            client=LLMClient(verbose=False)
+            with self.assertRaisesRegex(LLMUnavailable,'HTTP 400'):client.chat([])
+            with self.assertRaises(LLMUnavailable) as caught:client.chat([])
+            self.assertIn('retry in',str(caught.exception))
+            self.assertIn('HTTP 400',str(caught.exception))
+            self.assertNotIn('sensitive provider text',str(caught.exception))
+            self.assertEqual(factory.return_value.chat.completions.create.call_count,1)
+
+    def test_groq_json_generation_failure_gets_only_one_retry(self):
+        import httpx
+        import openai as sdk
+        request=httpx.Request('POST','https://api.groq.com/openai/v1/chat/completions')
+        failure=sdk.BadRequestError('invalid generated JSON',response=httpx.Response(400,request=request),
+                                   body={'code':'json_validate_failed'})
+        result=types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content='{}'))])
+        with patch.dict(os.environ,{'GROQ_API_KEY':'test-key','GROQ_MODELS':'openai/gpt-oss-20b'},clear=True), patch('core.llm.OpenAI') as factory:
+            factory.return_value.chat.completions.create.side_effect=[failure,result]
+            client=LLMClient(verbose=False)
+            message,_=client.chat([],json_mode=True)
+            self.assertEqual(message.content,'{}')
+            self.assertEqual(factory.return_value.chat.completions.create.call_count,2)
+            factory.return_value.chat.completions.create.reset_mock(side_effect=True)
+            factory.return_value.chat.completions.create.side_effect=failure
+            with self.assertRaises(LLMUnavailable):client.chat([],json_mode=True)
+            self.assertEqual(factory.return_value.chat.completions.create.call_count,2)
 
     def test_transcribe_uses_openai_for_recorded_board_audio(self):
         response = types.SimpleNamespace(text="recognized speech")

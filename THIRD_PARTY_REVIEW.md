@@ -29,3 +29,11 @@ is currently empty. No third-party model license is inferred from its filename.
 Review school/employer/sponsor ownership, collaborators, copied snippets,
 AI-assisted code provenance, icon rights and assignments. Do not represent
 the whole repository as exclusively owned by one person until resolved.
+
+**Bundled in the desktop app (web/vendor):** Mermaid 11.4.1 (`mermaid.min.js`,
+MIT License, copyright Knut Sveidqvist and contributors). Taken from the npm
+registry tarball; its sha512 matched the registry integrity value
+`Mb01JT/x6CKDWaxigwfZYuYmDZ6xtrNwNlidKZwkSrDaY9n90tdrJTV5Umk+wP1fZscGptmKFXHsXMDEVZ+Q6A==`.
+The license text ships alongside as `web/vendor/mermaid-LICENSE.txt`. Mermaid
+bundles further MIT/BSD-style dependencies (for example d3, dagre, DOMPurify)
+whose notices should be confirmed before external distribution.

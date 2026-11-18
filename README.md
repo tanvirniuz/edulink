@@ -50,8 +50,8 @@ Provider calls may be billed. Tests below use mocks; do not call providers just
 to verify repository preparation. Existing model identifiers are configuration,
 not a guarantee that a provider currently offers them.
 
-Camera use requires compatible local models; see [MODELS.md](MODELS.md). One local
-YuNet file is empty, so a fresh checkout is not immediately camera-ready. Keep
+Camera use requires compatible local models; see [MODELS.md](MODELS.md). Model
+binaries are excluded from Git, so a fresh checkout needs local model setup. Keep
 face images local under `faces/`, with appropriate permission. Use synthetic
 records for testing and back up real databases before classroom use.
 
@@ -109,13 +109,16 @@ are not proof of current end-to-end behavior.
 ## Checks and limits
 
 ```powershell
+python check_setup.py --load-face-models
 python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 .\mobile\tools.ps1 test
 ```
 
-See [REPOSITORY_PREPARATION.md](REPOSITORY_PREPARATION.md) for checks actually run
-in this preparation. Old WebSocket tests may conflict with the polling interface.
+See [PROJECT_STATUS.md](PROJECT_STATUS.md) for current verification and remaining
+physical checks. The retained WebSocket tests exercise the legacy agent separately
+from the polling interface. Run checks using the same Python as the application;
+an empty virtual environment cannot use globally installed dependencies.
 No physical camera/microphone/speaker/ESP32 or iPhone success is inferred from
 unit tests. Legacy cv2.face code needs an OpenCV contrib build; do not install
 conflicting OpenCV wheels blindly. Existing unpinned dependencies and model

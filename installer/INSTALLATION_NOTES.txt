@@ -1,0 +1,28 @@
+EDULINK CLASSROOM PREVIEW 0.3.0
+
+This is a private development preview, not a certified classroom deployment.
+It includes a Windows setup wizard, per-user application installation, Start menu
+entry, optional desktop shortcut and uninstaller. Administrator access is not required.
+
+The app now starts with a device connection check. Stop main.py before launching
+its hub. Classroom access requires all configured devices to be reachable; a
+required-device disconnection pauses teaching. Recording/playback have bounded
+heartbeat grace periods. Wi-Fi credentials are not requested by the setup wizard.
+
+Microsoft Edge WebView2 Runtime must be available. This installer does not install
+it, modify the firewall, create online accounts or purchase any service.
+
+Camera/vision dependencies and models are not bundled. Configure the existing
+local Python vision runtime under Classroom Monitoring > Camera runtime setup. AI teaching requires your own locally configured provider
+account; API usage may be charged by that provider. Student devices still require
+their existing firmware and trusted Wi-Fi network.
+
+Your data and credentials are separate from the application installation. Updates
+and uninstall preserve the standard per-user EduLink workspace. No developer keys,
+student records or models are shipped in the installer. Installing this preview
+does not automatically import an existing development project's data.
+
+First-party copyright notice is scoped to the applicable rights holder's original
+contributions. Third-party components retain their licenses. Packaging does not
+resolve outstanding third-party/model licensing or ownership questions.
+No patent status or educational effectiveness is claimed.

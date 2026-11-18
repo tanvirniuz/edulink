@@ -125,12 +125,16 @@ CARE_STYLE = {
 class VoiceAgent:
     def __init__(self, api_key=None, data_file="data/classroom_state.json",
                  lesson_file="data/lesson.txt", alert_unknown=False,
-                 store=None, scheduler=None, clock=None, settings=None, link=None, hub=None):
+                 store=None, scheduler=None, clock=None, settings=None, link=None, hub=None,
+                 topic=None, context_db=None, use_lesson_file=False):
         if api_key and not os.getenv("GROQ_API_KEY"):
             os.environ["GROQ_API_KEY"] = api_key
         self.llm = LLMClient()
         self.data_file = data_file
         self.lesson_file = lesson_file
+        self.lesson_topic = topic
+        self.context_db = context_db
+        self.use_lesson_file = use_lesson_file
         self.alert_unknown = alert_unknown
         self.settings = settings or make_settings(False)
         self.clock = clock or Clock(self.settings)
@@ -170,6 +174,17 @@ class VoiceAgent:
 
     # ------------------------------------------------------------------ helpers
     def _topic(self):
+        from core.lesson_context import active_lesson_topic
+        db = getattr(self, 'context_db', None)
+        if db:
+            current = active_lesson_topic(db)
+            if current:
+                return current
+        explicit = getattr(self, 'lesson_topic', None)
+        if explicit:
+            return explicit
+        if not getattr(self, 'use_lesson_file', False):
+            return ''
         try:
             with open(self.lesson_file, "r", encoding="utf-8") as f:
                 t = f.read().strip()
@@ -177,7 +192,7 @@ class VoiceAgent:
                     return t[:300]
         except OSError:
             pass
-        return "general school knowledge"
+        return ''
 
     def _log(self, event, student="", detail=""):
         try:
@@ -358,6 +373,11 @@ class VoiceAgent:
         name, tier = row["student"], row["tier"]
         difficulty = self._difficulty_for(name, tier)
         topic = self._topic()
+        if not topic:
+            self._log('question_skipped', name, 'No active lesson or explicitly selected topic')
+            if self.scheduler and not row.get('adhoc'):
+                self.scheduler.release(row)
+            return
         avoid = "; ".join(list(self.recent_questions)[-5:]) or "none"
         prompt = (f"Write ONE {difficulty} spoken quiz question for a student about: {topic}. "
                   "Maximum 20 words, open-ended (not yes/no). "
@@ -732,6 +752,7 @@ class VoiceAgent:
                     self.last_alert[name] = now
                     self._log("alert", name, reason)
                     self.hub.send(dev, "warn", WARN_SECONDS)
+                    self._device_say(dev, ALERTS[reason].format(name=name))
                 elif not w["escalated"] and now - w["since"] >= WARN_SECONDS:
                     if self.pending or self.is_speaking or asked:
                         continue                         # wait until the robot is free
@@ -808,7 +829,7 @@ class VoiceAgent:
                 self.ask_question(row)
                 return
 
-        # 2) spoken alerts (only for students WITHOUT a device; devices use the light + vibration)
+        # 2) laptop speech is only a fallback for students without an online device.
         for name, d in fresh.items():
             if name.startswith("Student") and not self.alert_unknown:
                 continue

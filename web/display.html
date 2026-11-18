@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EduLink · Classroom display</title>
+<link rel="stylesheet" href="/assets/display.css?v=20261118-lecturer"><script src="/assets/vendor/mermaid-11.4.1.min.js" defer></script><script src="/assets/display.js?v=20261118-lecturer" defer></script></head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+<header><a class="wordmark" href="/" aria-label="Return to teacher workspace"><span class="mark">E</span><span class="name">EduLink</span></a>
+<span class="course" id="subject">CLASSROOM</span><div class="connection"><i id="connection-dot"></i><span id="connection">Connecting</span></div></header>
+<main id="stage" data-mode="idle">
+<div class="chapter"><span id="eyebrow">WELCOME TO YOUR NEXT DISCOVERY</span><span id="chapter-number"></span></div>
+<section class="slide" id="slide" aria-live="polite" aria-atomic="true">
+<div class="slide-main"><p class="topic" id="topic"></p><h1 id="title">A new idea<br>starts here.</h1>
+<p class="student" id="student" hidden></p><div class="points-wrap"><span id="pointer" class="pointer" aria-hidden="true"></span><ol id="points"></ol></div></div>
+<div class="slide-side"><figure id="diagram-card" hidden><figcaption class="label">VISUAL</figcaption><div id="diagram"></div><span id="diagram-pointer" class="pointer" aria-hidden="true"></span></figure>
+<aside id="example-card" hidden><span class="example-icon" aria-hidden="true">↗</span><span class="label">MAKE THE CONNECTION</span><p id="example"></p></aside></div>
+</section>
+<div class="empty-note" id="note">Your lesson will appear when your teacher prepares the class.</div>
+</main>
+<footer><span id="lesson-status">READY TO EXPLORE</span><div class="progress" aria-hidden="true"><div id="progress"></div></div><span id="page">—</span></footer>
+<div class="toolbar"><a href="/">Teacher workspace</a><button id="fullscreen" type="button">Full screen ⛶</button></div>
+<div id="notice" role="status" hidden></div>
+</body></html>

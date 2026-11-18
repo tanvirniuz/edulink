@@ -26,9 +26,19 @@ class Classroom:
         self.runtime = {}
         self.thread = None
         self.hardware = None
+        self.connection_check = None
         # Never resume speech on application launch after an interrupted class.
         for row in store._q("SELECT session_id FROM class_sessions WHERE status='active'"):
             store._x("UPDATE class_sessions SET status='paused',teaching_state='IDLE' WHERE session_id=?", (row['session_id'],))
+        # A preparation job does not survive a restart; never leave it "preparing".
+        for row in store._q("SELECT session_id,payload FROM classroom_runtime"):
+            saved = json.loads(row['payload'])
+            if (saved.get('preparation') or {}).get('status') in ('queued', 'preparing'):
+                saved['preparation'] = self._prep_record('failed', 'AI lesson preparation was interrupted',
+                    'EduLink closed before preparation finished. Prepare the lesson again.')
+                saved['state'] = 'IDLE'
+                store._x("UPDATE classroom_runtime SET payload=? WHERE session_id=?", (json.dumps(saved), row['session_id']))
+                store._x("UPDATE class_sessions SET teaching_state='IDLE' WHERE session_id=?", (row['session_id'],))
         paused=store._q("SELECT session_id FROM class_sessions WHERE status='paused' ORDER BY created_at DESC LIMIT 1")
         if paused:
             self.sid=paused[0]['session_id']
@@ -79,6 +89,71 @@ class Classroom:
         with self.lock:
             return {"session_id": self.sid, **json.loads(json.dumps(self.runtime)), "queued": self.jobs.qsize()}
 
+    @staticmethod
+    def _prep_record(status, message, error='', **extra):
+        return {'status': status, 'message': message, 'error': error, 'updated_at': timestamp(), **extra}
+
+    def _update_runtime(self, sid, **fields):
+        """Persist runtime fields for any session without disturbing the worker's live copy."""
+        with self.lock:
+            if sid == self.sid:
+                self.runtime.update(fields)
+                self._save()
+                return
+            saved = self._load(sid)
+            saved.update(fields)
+            self.store._x("INSERT INTO classroom_runtime VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET payload=excluded.payload",
+                          (sid, json.dumps(saved)))
+
+    def preparation(self, sid):
+        """Preparation status of one session: not_prepared, queued, preparing, ready or failed."""
+        with self.lock:
+            saved = json.loads(json.dumps(self.runtime if sid == self.sid else self._load(sid)))
+        sections, slides = saved.get('sections') or [], saved.get('slides') or []
+        prep = dict(saved.get('preparation') or {})
+        if not prep:
+            # Records written before preparation status existed.
+            if sections:
+                prep = {'status': 'ready', 'message': f'Lesson ready: {len(sections)} sections', 'error': ''}
+            elif saved.get('error'):
+                prep = {'status': 'failed', 'message': 'AI lesson preparation failed', 'error': saved['error']}
+            else:
+                prep = {'status': 'not_prepared', 'message': 'Not prepared yet', 'error': ''}
+        if prep['status'] == 'ready' and not sections:
+            prep = {'status': 'failed', 'message': 'Prepared lesson content is missing', 'error': 'Prepare the lesson again.'}
+        prep['sections'] = list(sections) if prep['status'] == 'ready' else []
+        prep['slide_titles'] = [s.get('title', '') for s in slides] if prep['status'] == 'ready' else []
+        return prep
+
+    def check_prepare(self, sid):
+        """Validate before any session state changes, so a refused prepare changes nothing."""
+        live = self.store._q("SELECT session_id FROM class_sessions WHERE status IN ('active','paused') AND session_id<>?", (sid,))
+        if live:
+            raise ValueError('End the current class before preparing a different lesson')
+        if self.preparation(sid)['status'] in ('queued', 'preparing'):
+            raise ValueError('This lesson is already being prepared; wait for it to finish')
+
+    def request_prepare(self, sid):
+        # Clear old content immediately so BEGIN cannot use a stale preparation.
+        self._update_runtime(sid, sections=[], slides=[], display_index=0, cursor=0, pending=None, greeted=False,
+                             error='', preparation=self._prep_record('queued', 'Waiting for the classroom worker…'))
+        try:
+            self.enqueue('prepare', sid)
+        except Exception as exc:
+            self._update_runtime(sid, preparation=self._prep_record('failed', 'AI lesson preparation could not start', str(exc)))
+            raise
+
+    def begin_blocker(self, sid):
+        """Reason BEGIN CLASS is not allowed for this session, or None."""
+        prep = self.preparation(sid)
+        if prep['status'] == 'ready':
+            return None
+        if prep['status'] in ('queued', 'preparing'):
+            return f"The AI lesson is still being prepared ({prep['message']}). Begin when it is ready."
+        if prep['status'] == 'failed':
+            return f"AI lesson preparation failed: {prep['error'] or prep['message']} Retry preparation before beginning."
+        return "Prepare the AI lesson successfully first."
+
     def enqueue(self, action, sid, data=None):
         if action=='prepare':
             live=self.store._q("SELECT session_id FROM class_sessions WHERE status IN ('active','paused') AND session_id<>?",(sid,))
@@ -86,9 +161,10 @@ class Classroom:
                 raise ValueError('End the current class before preparing a different lesson')
         if action in ('pause', 'end'):
             self.speaker.stop()
-        if action in ('begin', 'resume'):
-            saved = self._load(sid)
-            if not saved.get('sections'):
+        if action == 'begin' and self.begin_blocker(sid):
+            raise ValueError(self.begin_blocker(sid))
+        if action == 'resume':
+            if not self._load(sid).get('sections'):
                 raise ValueError("Prepare the AI lesson successfully before beginning or resuming")
         try:
             self.jobs.put_nowait((action, sid, data or {}))
@@ -116,6 +192,11 @@ class Classroom:
 
     def handle(self, action, sid, data=None):
         data = data or {}
+        if action in ('prepare','begin','resume') and self.connection_check and not self.connection_check():
+            message='Required devices disconnected. Reconnect them before starting or resuming teaching.'
+            if action=='prepare':
+                self._update_runtime(sid,preparation=self._prep_record('failed','AI lesson preparation could not start',message))
+            raise ValueError(message)
         if action=='hardware':
             self.hardware.execute_job(data['name'],data['job_id'])
             return
@@ -130,19 +211,13 @@ class Classroom:
                 self.next_at=time.monotonic()+self.settings()['segment_pause_s']
             self.categories()
             return
-        if sid != self.sid:
-            self.sid, self.runtime = sid, self._load(sid)
-        self.runtime['error'] = ''
+        with self.lock:
+            if sid != self.sid:
+                self.sid, self.runtime = sid, self._load(sid)
+            self.runtime['error'] = ''
         lesson = self.sessions.get(sid)
         if action == 'prepare':
-            self._save('PREPARING')
-            sections = self.brain.outline(lesson)
-            if self.sessions.get(sid)['status'] != 'prepared':
-                return
-            self.runtime.update(sections=sections, cursor=0, pending=None, greeted=False)
-            self.store._x("UPDATE class_sessions SET outline=? WHERE session_id=?", ('\n'.join(sections), sid))
-            self._save('IDLE')
-            self.event('lesson_prepared', 'AI outline generated')
+            self._prepare(sid, lesson)
         elif action in ('begin', 'resume'):
             if not self._active():
                 return
@@ -150,6 +225,7 @@ class Classroom:
                 self._say(f"Welcome, everyone. Today we will explore {lesson['topic']}.", 'GREETING')
                 if self._active():
                     self.runtime['greeted'] = True
+                    self._open_attendance(sid)
             self.next_at = time.monotonic() + 1
             self.last_tick=time.monotonic()
             if self.runtime.get('pending'):
@@ -167,11 +243,110 @@ class Classroom:
             if self._active():
                 section = self._section()
                 response = self.brain.chat(lesson, section, data['text'])
-                self._say(response, 'ANSWERING_STUDENT')
+                device = data.get('device')
+                if device and not data.get('student_id') and self.hardware and self.hardware.hub:
+                    self.hardware.hub.send(device, 'feedback', text=response)  # end the device's waiting state
+                # A question from a student device is answered on that device.
+                self._say(response, 'ANSWERING_STUDENT', data.get('student_id'))
                 if self.runtime.get('pending'):
                     self.runtime['pending']['deadline']=time.time()+self.settings()['answer_timeout_s']
                 self._save('WAITING_FOR_ANSWER' if self.runtime.get('pending') else 'RESUMING_LESSON')
                 self.next_at = time.monotonic() + self.settings()['segment_pause_s']
+
+    PREP_ATTEMPTS = 3
+    retry_wait_s = 20
+
+    def _still_preparing(self, sid):
+        return self.running and self.sessions.get(sid)['status'] == 'prepared'
+
+    def _prep_step(self, sid, label, progress, call, **extra):
+        """One AI step. Malformed AI output is retried; rate limits are waited out visibly."""
+        from core.llm import LLMUnavailable
+        for attempt in range(1, self.PREP_ATTEMPTS+1):
+            if not self._still_preparing(sid):
+                raise ValueError('The class was ended or changed during preparation; nothing was saved.')
+            try:
+                return call()
+            except LLMUnavailable as exc:
+                busy = any(word in str(exc) for word in ('rate limited', 'retry in', 'connection problem'))
+                if not busy or attempt == self.PREP_ATTEMPTS:
+                    raise
+                wait = self.retry_wait_s*attempt
+                progress(f'{label}: the AI provider is busy or rate limited; retrying in {wait} s '
+                         f'(attempt {attempt+1} of {self.PREP_ATTEMPTS})…', **extra)
+                deadline = time.monotonic()+wait
+                while time.monotonic() < deadline and self._still_preparing(sid):
+                    time.sleep(.25)
+            except ValueError as exc:
+                if attempt == self.PREP_ATTEMPTS:
+                    raise ValueError(f'{label}: {exc} (AI returned invalid content {attempt} times)') from exc
+                progress(f'{label}: the AI returned invalid content; retrying '
+                         f'(attempt {attempt+1} of {self.PREP_ATTEMPTS})…', **extra)
+
+    def _prepare(self, sid, lesson):
+        """Generate outline and slides; record Preparing / Ready / Failed for the UI."""
+        def progress(message, **extra):
+            with self.lock:
+                self.runtime['preparation'] = self._prep_record('preparing', message, **extra)
+                self._save('PREPARING')
+        with self.lock:
+            self.runtime.update(sections=[], slides=[], display_index=0, cursor=0, pending=None, greeted=False)
+        progress('Generating the lesson outline with AI…', step=0, total=0)
+        self.event('lesson_preparing', f"AI lesson preparation started for {lesson['topic']}")
+        try:
+            sections = self._prep_step(sid, 'Lesson outline', progress, lambda: self.brain.outline(lesson),
+                                       step=0, total=0)
+            # Keep narration and visual content together, persisted before class.
+            make_slide = getattr(self.brain, 'slide', None)
+            slides = []
+            if callable(make_slide):
+                for number, section in enumerate(sections, 1):
+                    label = f'Slide {number} of {len(sections)} ({section[:80]})'
+                    progress(f'Generating slide {number} of {len(sections)}…', step=number, total=len(sections))
+                    slides.append(self._prep_step(sid, label, progress,
+                                                  lambda section=section: make_slide(lesson, section),
+                                                  step=number, total=len(sections)))
+            if self.sessions.get(sid)['status'] != 'prepared':
+                raise ValueError('The class was ended or changed during preparation; nothing was saved.')
+        except Exception as exc:
+            error = str(exc)[:600] or type(exc).__name__
+            with self.lock:
+                self.runtime['error'] = error
+                self.runtime['preparation'] = self._prep_record('failed', 'AI lesson preparation failed', error)
+                self._save('IDLE')
+            self.event('lesson_prepare_failed', error)
+            return
+        with self.lock:
+            self.runtime.update(sections=sections, slides=slides, display_index=0,
+                                cursor=0, pending=None, greeted=False, error='')
+            self.runtime['preparation'] = self._prep_record(
+                'ready', f'Lesson ready: {len(sections)} sections and {len(slides)} slides')
+            self.store._x("UPDATE class_sessions SET outline=? WHERE session_id=?", ('\n'.join(sections), sid))
+            self._save('IDLE')
+        self.event('lesson_prepared', f'AI lesson prepared: {len(sections)} sections, {len(slides)} slides')
+
+    def _notify_device(self, student_id, text):
+        hub = self.hardware.hub if self.hardware else None
+        if not hub:
+            return
+        rows = self.store._q("SELECT legacy_name FROM student_profiles WHERE student_id=?", (student_id,))
+        dev = hub.dev_for(rows[0]['legacy_name']) if rows else None
+        if dev:
+            hub.send(dev, 'feedback', text=text)
+
+    def _open_attendance(self, sid):
+        """At the start of class, ask devices of students not yet checked in to press button 3."""
+        if not (self.hardware and self.hardware.hub):
+            return
+        present = {r['student_id'] for r in self.store._q(
+            "SELECT student_id FROM session_attendance WHERE session_id=? AND status='present'", (sid,))}
+        active = {r['student_id'] for r in self.store._q(
+            "SELECT student_id FROM student_profiles WHERE enrollment_status='active'")}
+        if active - present:
+            try:
+                self.hardware.call_attendance(sid)
+            except Exception as exc:  # never let attendance interrupt the lesson
+                self.event('attendance_call', f'Attendance call not sent: {str(exc)[:200]}')
 
     def _section(self):
         parts = self.runtime.get('sections') or [self.sessions.get(self.sid)['topic']]
@@ -250,7 +425,11 @@ class Classroom:
         # Persist before calling AI so provider failure cannot lose the transcript.
         self.store._x("UPDATE learning_attempts SET answer=? WHERE id=?", (text, p['id']))
         self._save('EVALUATING_ANSWER')
-        grade = self.brain.grade(p['question'], p['expected_answer'], text)
+        try:
+            grade = self.brain.grade(p['question'], p['expected_answer'], text)
+        except Exception:
+            self._notify_device(p['student_id'], 'Your answer is saved. Your teacher will review it.')
+            raise
         score = {'correct': 1, 'partial': .5, 'incorrect': 0, 'unclear': None}.get(grade['verdict'])
         self.store._x("UPDATE learning_attempts SET answer=?,verdict=?,score=?,reason=?,feedback=?,answered_at=?,review_status='ai' WHERE id=?",
             (text,grade['verdict'],score,grade['reason'],grade['feedback'],timestamp(),p['id']))
@@ -269,19 +448,40 @@ class Classroom:
             current = self.store._q("SELECT category FROM student_profiles WHERE student_id=?", (r['student_id'],))[0]['category']
             if self.store._q("SELECT 1 FROM category_history WHERE student_id=? AND source='teacher' ORDER BY id DESC LIMIT 1", (r['student_id'],)):
                 continue
-            category = 'GREEN' if r['average'] >= .8 else 'YELLOW' if r['average'] >= .5 else 'RED'
+            # Answers only: Category A 70-100%, B 35-69%, C 0-34% (stored as GREEN/YELLOW/RED).
+            # Whole percent, as displayed (three 70% answers average 69.999...% in floating point).
+            percent = int(r['average'] * 100 + 0.5 + 1e-9)
+            category = 'GREEN' if percent >= 70 else 'YELLOW' if percent >= 35 else 'RED'
             if config['category_mode'] == 'percentile':
                 if len(eligible) < 6:
                     continue
                 k = max(1, len(eligible)//3)
                 category = 'GREEN' if i < k else 'RED' if i >= len(eligible)-k else 'YELLOW'
             if current != category:
-                reason = f"{config['category_mode']}: average {r['average']:.0%} across {r['n']} scored answers; no visual evidence used"
+                band = {'GREEN': 'A (70-100%)', 'YELLOW': 'B (35-69%)', 'RED': 'C (0-34%)'}[category]
+                reason = (f"Category {band}: answer average {r['average']:.0%} across {r['n']} scored answers"
+                          if config['category_mode'] == 'absolute' else
+                          f"percentile: average {r['average']:.0%} across {r['n']} scored answers") + "; camera attention not used"
                 self.store._x("UPDATE student_profiles SET category=? WHERE student_id=?", (category,r['student_id']))
                 self.store._x("INSERT INTO category_history(student_id,category,reason,source,created_at) VALUES(?,?,?,?,?)",
                               (r['student_id'],category,reason,'ai',timestamp()))
 
+    def pause_for_connection(self):
+        if not self._active():return
+        sid=self.sid
+        self.speaker.stop()
+        try:self.sessions.transition(sid,'pause')
+        except ValueError:return # Teacher may already have paused/ended it.
+        with self.lock:
+            if self.sid!=sid:return
+            self.runtime['error']='A required device disconnected. Reconnect, enter the classroom and resume when ready.'
+            self._save('IDLE')
+            self.event('connection_lost','Class paused because a required device disconnected')
+
     def tick(self):
+        if self.connection_check and self._active() and not self.connection_check():
+            self.pause_for_connection()
+            return
         if self.hardware:
             self.hardware.observe()
         if not self._active() or time.monotonic() < self.next_at:
@@ -299,10 +499,11 @@ class Classroom:
             return
         warning_target=self.runtime.pop('warning_target',None)
         if warning_target:
-            eligible=self._choose()
             target=self._choose(warning_target)
-            # Supportive interruption must not displace somebody's weekly minimum.
-            if target and (target['opportunities']==0 or not eligible or eligible['opportunities']>0):
+            # Warn first (red on the device), then call on that student (yellow).
+            # Warnings have a per-student cooldown, so nobody is singled out constantly;
+            # students still due their weekly question remain first for normal turns.
+            if target:
                 self._save('HANDLING_WARNING')
                 self._ask(warning_target)
                 return
@@ -319,14 +520,39 @@ class Classroom:
                 self.sessions.transition(self.sid, 'end')
             self._save('IDLE')
             return
-        text = self.brain.explain(lesson, self.runtime['sections'][cursor])
-        self._say(text, 'TEACHING')
+        slides = self.runtime.get('slides') or []
+        self.runtime['display_index'] = cursor
+        slide = slides[cursor] if cursor < len(slides) else None
+        if slide and slide.get('point_notes'):
+            # Lecturer style: speak each point while the display points at it.
+            parts = [(index, note) for index, note in enumerate(slide['point_notes'])]
+            if slide.get('example'):
+                parts.append(('example', 'For example: ' + slide['example']))
+            for focus, text in parts:
+                self.runtime['focus'] = focus
+                self._say(text, 'TEACHING')
+                if not self._active():
+                    return
+                self._dwell(text)
+        else:
+            self.runtime['focus'] = None
+            text = slide['narration'] if slide else self.brain.explain(lesson, self.runtime['sections'][cursor])
+            self._say(text, 'TEACHING')
         if not self._active():
             return
+        self.runtime['focus'] = None
         self.runtime['cursor'] += 1
         self._save('OBSERVING')
         self.next_at = time.monotonic()+self.settings()['segment_pause_s']
         self._ask()
+
+    def _dwell(self, text):
+        """Without laptop speech, keep each highlighted point visible long enough to read."""
+        if self.settings()['speech_enabled'] or self.thread is None:
+            return
+        deadline = time.monotonic() + min(6.0, max(1.5, len(text.split()) / 2.5))
+        while time.monotonic() < deadline and self.jobs.empty() and self._active():
+            time.sleep(.1)
 
     def _loop(self):
         while self.running:

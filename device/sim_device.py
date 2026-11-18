@@ -93,8 +93,7 @@ def main():
                 except KeyboardInterrupt:
                     pass
         except KeyboardInterrupt:
-            print("
-bye")
+            print("\nbye")
 
 
 if __name__ == "__main__":
