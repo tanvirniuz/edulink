@@ -49,6 +49,10 @@ function table(headers, rows) {
 const CATEGORY_LABELS={GREEN:['A','good','Category A · 70–100%'],YELLOW:['B','wait','Category B · 35–69%'],RED:['C','bad','Category C · 0–34%'],UNCLASSIFIED:['—','neutral','Not enough answers yet']};
 function categoryBadge(c){const [short,tone,title]=CATEGORY_LABELS[c]||CATEGORY_LABELS.UNCLASSIFIED;return '<span class="badge" data-tone-lock data-tone="'+tone+'" title="'+esc(title)+'">'+(short==='—'?'NOT YET':'CATEGORY '+short)+'</span>';}
 function pct(v){return v==null?'—':v+'%';}
+// Adaptive Teaching Engine: every automated question carries its action and reason.
+const ACTIONS={standard:['STANDARD','neutral'],challenge:['CHALLENGE','good'],supportive:['SUPPORTIVE','wait'],revisit:['FOLLOW-UP','wait']};
+function decision(raw){try{const d=JSON.parse(raw||'null');return d&&ACTIONS[d.action]?d:null;}catch(_){return null;}}
+function actionBadge(action){const [label,tone]=ACTIONS[action]||ACTIONS.standard;return '<span class="badge" data-tone-lock data-tone="'+tone+'">'+label+'</span>';}
 function studentButton(s) { return '<button class="student-link" data-profile="'+esc(s.student_id)+'">'+esc(s.full_name)+'</button>'; }
 function readinessHTML() {
   return state.readiness.map(r => '<div class="readiness-row"><div><strong>'+esc(r.name)+'</strong><p>'+esc(r.detail)+'</p></div><span class="badge">'+esc(r.status.toUpperCase())+'</span></div>').join('');
@@ -84,7 +88,7 @@ function render() {
   renderEnrollment();
   const perf=state.performance||{};
   $('performance-list').innerHTML = table(['Student','Category','Answer average','Attentive this week','Teacher correction'],state.students.filter(s=>s.enrollment_status==='active').map(s => {const p=perf[s.student_id]||{};return [studentButton(s),categoryBadge(s.category),esc(pct(p.answer_pct))+(p.scored?' <small class="muted">('+p.scored+' scored)</small>':''),esc(pct(p.attentive_week_pct))+(p.observed_week_min?' <small class="muted">of '+p.observed_week_min+' min seen</small>':''),'<button data-category="'+s.student_id+'">Review category</button>'];}));
-  $('answer-review').innerHTML = '<h2>Answer evaluations</h2>'+table(['Student','Question','Answer','Verdict','Reason','Review'],(state.attempts||[]).map(a=>[esc(a.full_name),esc(a.question),esc(a.answer||'Awaiting response'),esc(a.verdict||'Pending'),esc(a.reason||''),'<button data-review="'+a.id+'">Correct evaluation</button>']));
+  $('answer-review').innerHTML = '<h2>Answer evaluations</h2>'+table(['Student','Question','Why asked','Answer','Verdict','Reason','Review'],(state.attempts||[]).map(a=>{const d=decision(a.decision);return [esc(a.full_name),esc(a.question),d?actionBadge(d.action)+'<br><small class="muted">'+esc(d.selected+' '+d.reason)+'</small>':'<small class="muted">Before adaptive engine</small>',esc(a.answer||'Awaiting response'),esc(a.verdict||'Pending'),esc(a.reason||''),'<button data-review="'+a.id+'">Correct evaluation</button>'];}));
   const schedule=state.schedule||[];
   const covered=schedule.filter(s=>s.opportunities>0).length;
   $('coverage-summary').innerHTML='<strong>Weekly opportunities: '+covered+' / '+schedule.length+'</strong><p>'+ (schedule.length?Math.round(100*covered/schedule.length):0)+'% coverage · An opportunity is separate from a correct answer.</p><p>Check students in as present before automatic selection. Unfinished students remain eligible.</p>';
@@ -133,7 +137,7 @@ function renderLive(live) {
   const prepLine=prep?'<p>'+prepBadge(prep)+' '+esc(prep.message||'')+(prep.status==='failed'?'</p><p class="prep-error" role="alert">'+esc(prep.error):'')+'</p>':'';
   $('live-content').innerHTML=prepLine+(c.error&&!(prep&&prep.status==='failed')?'<p class="warning">'+esc(c.error)+'</p>':'')+(state.hardware?.error?'<p class="warning">'+esc(state.hardware.error)+'</p>':'')+
     '<p><span class="badge">'+esc(human(c.state).toUpperCase())+'</span> '+esc(live?.topic||'No active class')+'</p><div class="outline">'+esc(c.last_text||'Prepare a lesson, check attendance, and press BEGIN CLASS.')+'</div>'+
-    (p?'<h3>Question for '+esc(p.student)+'</h3><p>'+esc(p.question)+'</p><form id="answer-form"><label>Answer / confirmed transcript<textarea id="answer-text" required maxlength="4000"></textarea></label><div class="actions"><button type="button" data-record="answer">Record answer</button><button type="submit" class="primary">Submit answer</button></div></form>':'')+
+    (p?'<h3>Question for '+esc(p.student)+'</h3><p>'+esc(p.question)+'</p>'+(p.reason?'<p class="decision-why">'+actionBadge(p.action)+' '+esc(p.reason)+'</p>':'')+'<form id="answer-form"><label>Answer / confirmed transcript<textarea id="answer-text" required maxlength="4000"></textarea></label><div class="actions"><button type="button" data-record="answer">Record answer</button><button type="submit" class="primary">Submit answer</button></div></form>':'')+
     (live?.status==='active'?'<div class="actions"><button data-live-action="pause">Pause now</button><button data-live-action="end">End class</button><button data-ask="auto">Ask next eligible student</button></div><form id="chat-form"><label>Ask a question during the lesson<textarea id="chat-text" required maxlength="4000"></textarea></label><div class="actions"><button type="button" data-record="chat">Record question</button><button type="submit">Ask EduLink</button></div></form>':live?.status==='paused'?'<button data-live-action="resume" class="primary">Resume saved lesson</button>':'')+
     '<h3>Recent classroom activity</h3><div class="transcript">'+(state.events||[]).slice(0,8).map(e=>'<p><small>'+esc(date(e.created_at))+' · '+esc(e.kind)+'</small><br>'+esc(e.detail)+'</p>').join('')+'</div>';
   if($('answer-form'))$('answer-form').onsubmit=e=>run(async()=>{await api('/api/classroom/answer','POST',{session_id:c.session_id,question_id:p.id,student_id:p.student_id,text:$('answer-text').value});notify('Answer queued for evaluation.');await refresh();},e);
@@ -211,6 +215,7 @@ async function openProfile(id) {
   const s = await api('/api/students/'+encodeURIComponent(id));
   $('profile-content').innerHTML = '<h3>'+esc(s.full_name)+'</h3><p class="muted">ID: '+esc(s.student_id)+'</p><p>Support category: '+categoryBadge(s.category)+'</p><h3>Saved answer history</h3>'+table(['Topic','Question','Answer','Result','Score'],s.answers.map(a => [esc(a.topic),esc(a.question),esc(a.answer),esc(a.verdict),esc(a.score == null ? 'Not scored':a.score)]))+'<h3>Attendance</h3>'+table(['Lesson','Status','Recorded'],s.attendance.map(a => [esc(a.topic),esc(a.status),esc(date(a.checked_at))]));
   $('profile-content').innerHTML+='<h3>Classroom learning history</h3>'+table(['Topic','Answer','Result','Reason'],(s.learning||[]).map(a=>[esc(a.topic),esc(a.answer||''),esc(a.verdict||'Pending'),esc(a.reason||'')]))+'<h3>Category history</h3>'+table(['Category','Reason','Source'],(s.category_history||[]).map(h=>[categoryBadge(h.category),esc(h.reason),esc(h.source)]))+
+    '<h3>Topic mastery (from scored answers)</h3>'+table(['Topic','Scored answers','Mastery','Last result'],(s.mastery||[]).map(m=>[esc(m.topic),esc(m.scored),esc(Math.round(m.mastery*100)+'%'),esc(m.last_verdict||'')]))+
     '<h3>Daily attention (camera, not used for categories)</h3>'+table(['Day','Seen in class','Attentive','Sleepy','Phone','Looking away'],(s.attention_days||[]).map(d=>{const m=v=>Math.round(v/60*10)/10+' min';const share=v=>d.observed_s?Math.round(100*v/d.observed_s)+'%':'—';return [esc(d.day),esc(m(d.observed_s)),esc(share(d.attentive_s)),esc(share(d.sleepy_s)),esc(share(d.phone_s)),esc(share(d.away_s))];}));
   if (!$('profile-dialog').open) $('profile-dialog').showModal();
 }
@@ -324,11 +329,7 @@ $('add-student').onclick = () => state && editStudent();
 $('delete-student').onclick = () => run(async () => {
   const s = state.students.find(p => p.student_id === $('delete-student').dataset.student);
   if (!s) return;
-  const typed = prompt('Permanently delete '+s.full_name+' and ALL their records and face photos?
-
-This cannot be undone. To keep history, cancel and set Enrollment to Inactive.
-
-Type the full name exactly to confirm:');
+  const typed = prompt('Permanently delete '+s.full_name+' and ALL their records and face photos?\n\nThis cannot be undone. To keep history, cancel and set Enrollment to Inactive.\n\nType the full name exactly to confirm:');
   if (typed === null) return;
   const result = await api('/api/students/'+encodeURIComponent(s.student_id)+'/delete','POST',{confirm_name: typed});
   $('student-dialog').close();

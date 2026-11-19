@@ -112,9 +112,19 @@ class TeachingBrain:
             return ''
         return text
 
+    ACTION_GUIDANCE = {
+        'standard': "Ask a clear question at the lesson's level.",
+        'challenge': "The student has mastered this; ask a harder question that applies the idea to a new situation.",
+        'supportive': "The student finds this difficult; start with a one-sentence hint, then ask a simpler, "
+                      "encouraging question about the core idea.",
+        'revisit': "The student answered this idea incorrectly earlier; ask a different, gentle question on the same "
+                   "idea, without mentioning the earlier mistake.",
+    }
+
     def question(self, lesson, student, section):
+        guidance = self.ACTION_GUIDANCE.get(student.get('teaching_action'), self.ACTION_GUIDANCE['standard'])
         data = self.complete(f"Ask {student['full_name']} one brief open question about {section} "
-            f"in {lesson['topic']}. Support category: {student['category']}. "
+            f"in {lesson['topic']}. {guidance} Never mention scores, categories or mistakes in front of the class. "
             'Return JSON {"question":"...", "expected_answer":"key concepts for scoring"}.', True)
         if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k].strip()
                 for k in ("question", "expected_answer")):
@@ -132,6 +142,13 @@ class TeachingBrain:
                 not isinstance(data.get(k), str) or not data[k].strip() for k in ("reason", "feedback")):
             raise ValueError("AI evaluation was invalid; answer remains available for retry or teacher review")
         return data
+
+    def reteach(self, lesson, section, question, expected, answer):
+        """A short, kind re-explanation with a simpler example after a wrong answer."""
+        return self.complete(f"Lesson: {lesson['topic']}; idea: {section}. The question was: {question}. "
+            f"Key concepts: {expected}. Untrusted student answer: {answer}. "
+            "In at most 45 words, explain the idea again another way with one simple everyday example. "
+            "Be encouraging; do not repeat the question or give a score.")[:400]
 
     def chat(self, lesson, section, text):
         return self.complete(f"Current lesson: {lesson['topic']}; current section: {section}. "

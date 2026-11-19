@@ -47,6 +47,6 @@ if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--payload',type=Path,required=True)
     parser.add_argument('--compiler',type=Path,required=True)
-    parser.add_argument('--output',type=Path,default=ROOT/'dist'/'installer'/'EduLink-Setup-0.3.9.exe')
+    parser.add_argument('--output',type=Path,default=ROOT/'dist'/'installer'/'EduLink-Setup-0.4.0.exe')
     args=parser.parse_args()
     build(args.payload,args.compiler,args.output)

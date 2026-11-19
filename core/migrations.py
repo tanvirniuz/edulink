@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS category_history (
 ALTER TABLE student_profiles ADD COLUMN student_code TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS student_code_unique
     ON student_profiles(student_code) WHERE student_code IS NOT NULL;
+"""), (4, """
+ALTER TABLE learning_attempts ADD COLUMN decision TEXT;
 """)]
 
 
