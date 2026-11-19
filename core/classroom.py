@@ -387,27 +387,58 @@ class Classroom:
         eligible = [s for s in self.schedule() if s['student_id'] in present]
         if target:
             return next((s for s in eligible if s['student_id'] == target), None)
-        # Guaranteed opportunities always precede category-weighted extra practice.
-        weights = {'GREEN': 1, 'YELLOW': 2, 'RED': 3, 'UNCLASSIFIED': 1}
+        # 1) weekly fairness, 2) never the same student twice in a row, 3) due follow-ups,
+        # 4) extra practice weighted by need.
+        due = self._revisits_due()
+        last = self.runtime.get('last_asked')
         return min(eligible, key=lambda s: (s['opportunities'] > 0,
+            len(eligible) > 1 and s['student_id'] == last,
+            s['student_id'] not in due,
             s['planned_date']>datetime.now().date().isoformat(),
-            max(0,s['opportunities']-1)/weights.get(s['category'], 1), s['student_id']), default=None)
+            max(0,s['opportunities']-1)/self._need(s), s['student_id']), default=None)
+
+    def _need(self, student):
+        """Extra-practice weight: Category C 3, B 2, A 1. Before a category exists
+        (fewer than the minimum answers), weight by accuracy so far (0% -> 3, 100% -> 1)."""
+        weights = {'GREEN': 1, 'YELLOW': 2, 'RED': 3}
+        if student.get('category') in weights:
+            return weights[student['category']]
+        from core.adaptive import mastery
+        overall = mastery(self.store, student['student_id'])['overall']
+        return 1.0 if overall is None else 1.0 + 2.0 * (1.0 - overall)
+
+    def _revisits_due(self):
+        cursor = self.runtime.get('cursor', 0)
+        return {r['student_id'] for r in self.runtime.get('revisits') or [] if r['due_cursor'] <= cursor}
 
     def _ask(self, target=None):
+        from core import adaptive
         student = self._choose(target)
         if student is None:
             if target:
                 raise ValueError("Check this student's attendance as present before asking")
             return False
         self._save('ASKING_QUESTION')
-        q = self.brain.question(self.sessions.get(self.sid), student, self._section())
+        revisit = None if target else next((r for r in self.runtime.get('revisits') or []
+            if r['student_id'] == student['student_id'] and r['due_cursor'] <= self.runtime.get('cursor', 0)), None)
+        topic = revisit['topic'] if revisit else self._section()
+        decision = adaptive.decide(self.store, student, topic, revisit=bool(revisit))
+        selected = ('Selected after a warning or by the teacher.' if target else
+                    adaptive.selection_reason(student, bool(revisit), student['category'],
+                                              adaptive.mastery(self.store, student['student_id'])['overall']))
+        q = self.brain.question(self.sessions.get(self.sid), {**student, 'teaching_action': decision['action']}, topic)
         if not self._active():
             return False
-        cur = self.store._x("INSERT INTO learning_attempts(session_id,student_id,week,topic,question,expected_answer,asked_at) VALUES(?,?,?,?,?,?,?)",
-            (self.sid,student['student_id'],self.week(),self._section(),q['question'],q['expected_answer'],timestamp()))
+        if revisit:
+            self.runtime['revisits'] = [r for r in self.runtime['revisits'] if r is not revisit]
+        cur = self.store._x("INSERT INTO learning_attempts(session_id,student_id,week,topic,question,expected_answer,asked_at,decision) VALUES(?,?,?,?,?,?,?,?)",
+            (self.sid,student['student_id'],self.week(),topic,q['question'],q['expected_answer'],timestamp(),adaptive.encode(selected, decision)))
+        self.runtime['last_asked'] = student['student_id']
         self.runtime['pending'] = {'id': cur.lastrowid, 'student_id': student['student_id'],
             'student': student['full_name'], 'question': q['question'], 'expected_answer': q['expected_answer'],
+            'topic': topic, 'action': decision['action'], 'reason': selected + ' ' + decision['reason'],
             'deadline': time.time()+self.settings()['answer_timeout_s']}
+        self.event('decision', f"{decision['action']}: {selected} {decision['reason']}", student['student_id'])
         self._say(f"{student['full_name']}, {q['question']}", 'ASKING_QUESTION',student['student_id'])
         self.runtime['pending']['deadline'] = time.time()+self.settings()['answer_timeout_s']
         self._save('WAITING_FOR_ANSWER')
@@ -435,10 +466,31 @@ class Classroom:
             (text,grade['verdict'],score,grade['reason'],grade['feedback'],timestamp(),p['id']))
         self.runtime['pending'] = None
         self._save('GIVING_FEEDBACK')
-        self._say(grade['feedback'], 'GIVING_FEEDBACK',p['student_id'])
+        message = grade['feedback']
+        if grade['verdict'] in ('incorrect', 'partial'):
+            message += self._follow_up(p, text)
+        self._say(message, 'GIVING_FEEDBACK',p['student_id'])
         self.categories()
         self._save('RESUMING_LESSON')
         self.next_at = time.monotonic()+self.settings()['segment_pause_s']
+
+    def _follow_up(self, pending, answer):
+        """After a wrong or partial answer: re-explain simply now, and revisit once later
+        (after the next section, so the student is not questioned again on the spot)."""
+        extra = ''
+        reteach = getattr(self.brain, 'reteach', None)
+        if callable(reteach):
+            try:
+                extra = ' ' + reteach(self.sessions.get(self.sid), pending.get('topic') or self._section(),
+                                      pending['question'], pending['expected_answer'], answer)
+            except Exception as exc:  # feedback still goes out without the re-explanation
+                self.event('error', f'Re-explanation unavailable: {str(exc)[:200]}', pending['student_id'])
+        revisited = self.runtime.setdefault('revisited', [])
+        if pending.get('action') != 'revisit' and pending['student_id'] not in revisited:
+            self.runtime.setdefault('revisits', []).append({'student_id': pending['student_id'],
+                'topic': pending.get('topic') or self._section(), 'due_cursor': self.runtime.get('cursor', 0) + 1})
+            revisited.append(pending['student_id'])
+        return extra
 
     def categories(self):
         config = self.settings()

@@ -21,10 +21,10 @@ InstallDir "$LOCALAPPDATA\Programs\EduLink"
 InstallDirRegKey HKCU "Software\EduLink\ClassroomPreview" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-VIProductVersion "0.3.9.0"
+VIProductVersion "0.4.0.0"
 VIAddVersionKey "ProductName" "EduLink Classroom Preview"
 VIAddVersionKey "FileDescription" "EduLink Classroom setup"
-VIAddVersionKey "FileVersion" "0.3.9"
+VIAddVersionKey "FileVersion" "0.4.0"
 VIAddVersionKey "LegalCopyright" "First-party contributions: Ahamed Md Tanvir Niuz; third-party rights retained."
 
 Var TestMode
@@ -83,7 +83,7 @@ Section "EduLink application (required)" SecApp
     CreateShortcut "$SMPROGRAMS\EduLink\Installed setup guide.lnk" "$INSTDIR\INSTALLED_SETUP.md"
     WriteRegStr HKCU "Software\EduLink\ClassroomPreview" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "DisplayName" "EduLink Classroom Preview"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "DisplayVersion" "0.3.9"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "DisplayVersion" "0.4.0"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "DisplayIcon" "$INSTDIR\EduLink.exe"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EduLinkClassroomPreview" "UninstallString" '$\"$INSTDIR\Uninstall EduLink.exe$\"'

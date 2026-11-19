@@ -1,4 +1,15 @@
 # Windows installer
+## Adaptive Teaching Engine v1 — 0.4.0 (includes 0.3.10 page-script fix)
+Setup: `dist/installer/EduLink-Setup-0.4.0.exe` (SHA-256
+`73f0d8b368736a676c760e8980b175a14c2df7fabe0bd709fc0dd4b582aa4889`).
+core/adaptive.py: per-topic mastery from scored answers; each question gets an action
+(standard / challenge / supportive / revisit) and an inspectable reason (migration 4:
+learning_attempts.decision). Wrong or partial answers get a short re-explanation and
+one later follow-up (after the next section, never twice in a row). Weekly fairness
+first; extra practice weighted by category, or by accuracy before a category exists.
+Camera data is never used. `python adaptive_demo.py` runs a SIMULATED classroom.
+Verified: 141 tests; browser check of all pages incl. the live "why" line; migration on
+a copy of the real database. Not verified: a real lesson with people and real AI output.
 ## App icon and student deletion 0.3.8 / 0.3.9
 Setup: `dist/installer/EduLink-Setup-0.3.9.exe` (SHA-256
 `8e086c15754aeafc520c371f474da278543b5c4cbc8b3d625f764e53fb676f35`).

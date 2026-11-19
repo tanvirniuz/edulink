@@ -137,6 +137,10 @@ class Students:
         profile['learning'] = self.store._q("SELECT * FROM learning_attempts WHERE student_id=? ORDER BY id DESC LIMIT 100", (sid,))
         profile['category_history'] = self.store._q("SELECT * FROM category_history WHERE student_id=? ORDER BY id DESC LIMIT 100", (sid,))
         # Camera attention per class day (recorded, not used for categories).
+        from core.adaptive import mastery
+        learned = mastery(self.store, sid)
+        profile['mastery'] = [{'topic': topic, **{k: v for k, v in t.items() if k != 'total'}}
+                              for topic, t in sorted(learned['topics'].items(), key=lambda item: item[1]['mastery'])]
         profile['attention_days'] = self.store._q(
             "SELECT day,observed_s,attentive_s,sleepy_s,phone_s,away_s FROM daily_stats WHERE student=? "
             "AND observed_s>0 ORDER BY day DESC LIMIT 14", (profile["legacy_name"],))
